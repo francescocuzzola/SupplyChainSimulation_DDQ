@@ -1,0 +1,1 @@
+TIME_STEP_SIM = 1.0         # Time step of the simulation 
