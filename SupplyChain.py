@@ -80,7 +80,6 @@ class Retailer:
         amounts = [o['amount'] for o in self.satisfied_retailer_orders]
 
         # Metrics calculation
-        print(ddq_deviations)
         self.simple_ddq_histogram(ddq_deviations)
         total_orders = len(self.satisfied_retailer_orders)
         on_time = len([ddqd for ddqd in ddq_deviations if ddqd <= 0])
@@ -323,7 +322,10 @@ class SupplyChain:
             retailer_lead_time = retailer_lead_time,
             supply_chain_graph = self.graph)
 
-        ddq = ddq_mult
+        if (conf.CEnableTwoManufacturer):
+            ddq = ddq_mult
+        else:
+            ddq = ddq_linear
 
         return ddq
 
@@ -485,10 +487,10 @@ class SupplyChain:
                     retailerDDQ = self.DataSpaceDDQ(amountRetailer, from_node.lead_time)
                 else:
                     retailerDDQ = self.Retailer.LocalDDQ(amountRetailer, from_node.lead_time)
-                self.retailer_order_counter += 1                                   
-                self.Retailer.AppendRetailerOrder(amountRetailer, self.retailer_order_counter, time, retailerDDQ) 
+                self.retailer_order_counter += 1
+                self.Retailer.AppendRetailerOrder(amountRetailer, self.retailer_order_counter, time, retailerDDQ)
             ## Get the first retailer order for which the lead time has been passed
-            nextRetaileOrder = self.Retailer.PeekNextRetailerOrder(time,from_node.lead_time)
+            nextRetaileOrder = self.Retailer.PeekNextRetailerOrder(time,from_node.lead_time_actual)
             if (nextRetaileOrder):
                 raw_from_node_order = nextRetaileOrder['amount']
                 order_id = nextRetaileOrder['order_id']
@@ -518,7 +520,7 @@ class SupplyChain:
         satisfied_order_id = -1
         if (order_id>0):
             if (FromNode_is_Retailer): # The from_node is the retailer
-                satisfied_order_id = self.Retailer.SatisfyRetailerOrder(time, order_id, from_node_variation_request, from_node.lead_time)
+                satisfied_order_id = self.Retailer.SatisfyRetailerOrder(time, order_id, from_node_variation_request, from_node.lead_time_actual)
             else:
                 satisfied_order_id = to_node.SatisfyOrder(time, from_node_variation_request)
                 to_node.stock += from_node_variation_request

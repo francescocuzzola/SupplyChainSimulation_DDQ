@@ -1,0 +1,15 @@
+# Supply Chain Simulation DDQ V4
+# Python 3.13.1
+#
+# Install: pip install -r requirements.txt
+#
+# NOTE: networkx uses graphviz_layout (nx_pydot).
+# The Graphviz system binaries must also be installed separately:
+#   Windows: https://graphviz.org/download/  (add to PATH during install)
+#   or via winget: winget install graphviz
+
+numpy==2.2.0
+scipy==1.16.2
+matplotlib==3.10.0
+networkx==3.5
+pydot==4.0.1

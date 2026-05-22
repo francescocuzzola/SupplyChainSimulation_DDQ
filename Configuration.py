@@ -4,7 +4,7 @@ CEnableDataSpaceControl = False      # Enable DataSpace control
 CEnableDataSpaceForecast = False     # Enable DataSpace forecast
 CEnableDataSpaceDDQ = False          # Enable DataSpace DDQ
 CEnableDataSpaceDDQWeigth = False    # Enable DataSpace DDQ with the weigth
-CEnableTwoManufacturer = True       # Enable two manufacturers
+CEnableTwoManufacturer = False       # Enable two manufacturers
 
 CStockMaxLevelPU = 2.0              # Stock max level wer to the initial stock level [pu] (MAX)
 CStockLimitOrderPointPU = 1.0       # Stock order point wrt to initial stock level [pu] (YELLOW)
@@ -19,6 +19,8 @@ CForecastHorizon = 7                # Forecast horizon
 CLTDDQSafteyMargin = 0.7            # Saftey margin in DDQ for limited transparency
 CFT_FS_DDQSafteyMargin = 0          # Saftey margin in DDQ for full transparency, from stock
 CFT_FP_DDQSafteyMargin = 0          # Saftey margin in DDQ for full transparency, from production
+
+CLeadTimeMismatch = 0               # Lead time mismatch: actual vs nominal [cycles], applied to Manufacturer+Supplier only (0 = disabled)
 
 
 

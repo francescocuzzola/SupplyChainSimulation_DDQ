@@ -12,6 +12,8 @@ class SupplyChainNode:
         self.stock_limit_order_point = conf.CStockLimitOrderPointPU*initial_stock # YELLOW zone
         self.stock_order_point = conf.CStockOrderPointPU*initial_stock # RED zone
         self.lead_time = lead_time
+        _MISMATCH_NODES = {"Manufacturer", "Manufacturer Big", "Manufacturer Small", "Supplier"}
+        self.lead_time_actual = lead_time + (conf.CLeadTimeMismatch if node_id in _MISMATCH_NODES else 0)
 
         # Status
         self.stock = initial_stock
@@ -89,7 +91,7 @@ class SupplyChainNode:
                     min_time = order['cycle']
                     min_time_order = order    
         if (min_time_order):
-            if (time>=min_time_order['cycle']+self.lead_time):
+            if (time>=min_time_order['cycle']+self.lead_time_actual):
                 return min_time_order      
         return None     
        
@@ -123,7 +125,7 @@ class SupplyChainNode:
             curr_order_amount = (self.orders[0])['amount']
             curr_order_time = (self.orders[0])['cycle']
             curr_order_id = (self.orders[0])['order_id']   
-            if (time>=curr_order_time+self.lead_time):         
+            if (time>=curr_order_time+self.lead_time_actual):
                 if (curr_order_amount<=toDequeue):
                     satisfied_order_id = curr_order_id
                     #order=self.orders.popleft()
