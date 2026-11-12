@@ -156,6 +156,10 @@ class Retailer:
         
         return (forecast / forecast_horizon)
 
+    def due_amount(self, time, retailer_lead_time):
+        # V5 FIX: total residual quantity of the customer orders whose lead time has elapsed
+        return sum(o['amount'] for o in self.retailer_orders if time >= o['cycle'] + retailer_lead_time)
+
     def PeekNextRetailerOrder(self,time,retailer_lead_time):
         n = len(self.retailer_orders) 
         min_time_order = None
@@ -296,6 +300,9 @@ class SupplyChain:
 
     def add_edge(self, from_node, to_node, capacity=50):
         self.graph.add_edge(from_node, to_node, capacity=capacity, flow=0)
+        to_node_obj = self.graph.nodes[to_node]['node']
+        if (to_node_obj.production_rate > 0): # V5 FIX B: producing node with a supplier = transformation node
+            to_node_obj.transforms = True
         self.DataSpace.add_edge(from_node, to_node, capacity)
 
     def DataSpaceDDQ(self, amount, retailer_lead_time):
@@ -401,6 +408,12 @@ class SupplyChain:
         multi_path_analyses = []
         for cur_from_node in all_from_nodes:
             multi_path_analysis = self.DataSpace.multiple_sourcing_selection(raw_from_node_order, cur_from_node.node_id, supply_chain_graph = self.graph)
+            # V5 FIX K: eq. (17.3) penalizes the backlog of supplier j, i.e. the qualified demand it still has
+            # to serve (its due quantity left unserved, node debt), with respect to its current stock and
+            # production rate. V4 used the quantity that supplier j had ordered upstream, which does not
+            # reveal its overload.
+            multi_path_analysis['starting_node_info']['qualified_demand_starting'] = max(0, cur_from_node.debt)
+            multi_path_analysis['starting_node_info']['stock_starting'] = max(0, cur_from_node.stock)
             multi_path_analyses.append(multi_path_analysis)
 
         Q1opt = self.place_order_dual_supplier_cost(time,multi_path_analyses, raw_from_node_order)
@@ -466,6 +479,48 @@ class SupplyChain:
         
         return [output]
 
+    # V5 FIX MB: allocation among several suppliers, computed once per (cycle, customer node)
+    def _allocation(self, time, to_node, all_from_nodes, raw_order):
+        key = (time, to_node.node_id)
+        if getattr(self, '_alloc_key', None) != key and getattr(conf, 'CStaticAllocation', False):
+            # V5: static baseline, split proportional to the production rate, no shared information used
+            self._alloc_key = key
+            total_rate = sum(n.nominal_production_rate for n in all_from_nodes)
+            ratios = {n.node_id: n.nominal_production_rate / total_rate for n in all_from_nodes}
+            self._alloc = {'order_ratio': ratios, 'due_total': to_node.due_amount(time),
+                           'qd_share': lambda q, r=ratios: {k: q * v for k, v in r.items()}}
+        if getattr(self, '_alloc_key', None) != key:
+            self._alloc_key = key
+            ratios = {}
+            for n in all_from_nodes:
+                q = self.place_order_dual_supplier(1, time, raw_order, n, to_node, all_from_nodes)[0]
+                ratios[n.node_id] = (q / raw_order) if raw_order > 0 else 0.0
+            qd_cache = {}
+            def qd_share(total_qd):
+                if total_qd not in qd_cache:
+                    qd_cache[total_qd] = {n.node_id: self.place_order_multiple_supplier(2, time, total_qd, n, to_node, all_from_nodes)[0]
+                                          for n in all_from_nodes}
+                return qd_cache[total_qd]
+            self._alloc = {'order_ratio': ratios, 'due_total': to_node.due_amount(time), 'qd_share': qd_share}
+        return self._alloc
+
+    # V5 FIX FC: demand history per node and forecast formula
+    END_CUSTOMER_ID = '__END_CUSTOMER__'
+
+    def record_demand(self, node_id, time, amount):
+        if not hasattr(self, 'demand_hist'):
+            self.demand_hist = {}
+        h = self.demand_hist.setdefault(node_id, {})
+        h[time] = h.get(time, 0) + amount
+
+    def forecast_demand_history(self, node_id, time, alpha=0.3):
+        # F_t = [sum_{j=0}^{H-1} alpha (1-alpha)^j d_{t-j}] / [1-(1-alpha)^H] / H
+        # normalized exponential smoothing of the demand of the last H cycles, scaled by 1/H
+        h = getattr(self, 'demand_hist', {}).get(node_id, {})
+        H = conf.CForecastHorizon
+        smoothed = sum(alpha * ((1 - alpha) ** j) * h.get(time - j, 0) for j in range(H))
+        return smoothed / (1 - (1 - alpha) ** H) / H
+
     def place_order(self, time, from_node, to_node, all_from_nodes): # Calculate the order from upstream         
         FromNode_is_Retailer = (to_node is None)
         FromNode_is_Supplier = (from_node.node_id == "Supplier")
@@ -487,6 +542,7 @@ class SupplyChain:
                     retailerDDQ = self.DataSpaceDDQ(amountRetailer, from_node.lead_time)
                 else:
                     retailerDDQ = self.Retailer.LocalDDQ(amountRetailer, from_node.lead_time)
+                self.record_demand(self.END_CUSTOMER_ID, time, amountRetailer) # V5 FIX FC
                 self.retailer_order_counter += 1
                 self.Retailer.AppendRetailerOrder(amountRetailer, self.retailer_order_counter, time, retailerDDQ)
             ## Get the first retailer order for which the lead time has been passed
@@ -501,18 +557,26 @@ class SupplyChain:
                 raw_from_node_order = to_node_order['amount']
                 order_id = to_node_order['order_id']
 
-        ## Chcek if there are several suppliers and possibly split the order
-        if (self.SplittedOrderDiff<=0): # The actual from_node might be assigned only one part of the order
-            #raw_from_node_order_split = self.place_order_multiple_supplier(1, time, raw_from_node_order, from_node, to_node, all_from_nodes)
-            raw_from_node_order_split = self.place_order_dual_supplier(1, time, raw_from_node_order, from_node, to_node, all_from_nodes)
-            raw_from_node_order_selected = raw_from_node_order_split[0]
-            self.SplittedOrderDiff = (raw_from_node_order-raw_from_node_order_selected)
-        else: # The actual from node is an alternative supplier of a node already managed
-            raw_from_node_order_selected = self.SplittedOrderDiff
-            self.SplittedOrderDiff = 0
-
         ## Calculate the part of the order that can be satisfied by stock and the remaining part increase the debt
-        from_node_variation_request = from_node.UpdateDebt(FromNode_is_Retailer, raw_from_node_order_selected)
+        # V5 FIX: deliver every due order (FIFO) up to the available stock, not only the oldest one.
+        # The debt is the due quantity left unserved (state, not accumulated).
+        # V5 FIX MB: with several suppliers the allocation of eq. (17) is computed once per customer node
+        # and cycle, before any supplier delivers, and each supplier serves its share of the due quantity.
+        # (V4 used a first/second supplier state variable, SplittedOrderDiff, replaced here.)
+        multi_supplier = (to_node is not None) and (len(all_from_nodes) > 1)
+        if multi_supplier:
+            alloc = self._allocation(time, to_node, all_from_nodes, raw_from_node_order)
+            split_ratio = alloc['order_ratio'][from_node.node_id]
+            due_total = alloc['due_total']
+        else:
+            split_ratio = 1.0 if (raw_from_node_order > 0) else 0.0
+            if (FromNode_is_Retailer):
+                due_total = self.Retailer.due_amount(time, from_node.lead_time_actual)
+            else:
+                due_total = to_node.due_amount(time)
+        due_share = due_total * split_ratio
+        from_node_variation_request = min(due_share, max(0, from_node.stock))
+        from_node.debt = due_share - from_node_variation_request
         
         ## Update the stock levels for material transfer
         from_node.stock -= from_node_variation_request 
@@ -523,7 +587,10 @@ class SupplyChain:
                 satisfied_order_id = self.Retailer.SatisfyRetailerOrder(time, order_id, from_node_variation_request, from_node.lead_time_actual)
             else:
                 satisfied_order_id = to_node.SatisfyOrder(time, from_node_variation_request)
-                to_node.stock += from_node_variation_request
+                if (to_node.transforms): # V5 FIX B: supplier deliveries are raw material for a transformation node
+                    to_node.raw_stock += from_node_variation_request
+                else:
+                    to_node.stock += from_node_variation_request
         
         ## from_node - order generation
         from_node_on_order_quantity = from_node.get_qualified_demand()-self.productionreport[from_node.node_id]
@@ -533,27 +600,32 @@ class SupplyChain:
             to_node_qualified_demand = self.Retailer.get_retailer_qualified_demand()
             self.retailer_qualified_demand = to_node_qualified_demand
         else:
-            to_node_qualified_demand = to_node.get_qualified_demand()
+            # V5 INFO DELAY: the supplier sees the orders of its customer only CInfoDelay cycles after they are
+            # placed (material flows and lead times are unchanged); dataspace-shared data stay instantaneous
+            D = getattr(conf, 'CInfoDelay', 0)
+            to_node_qualified_demand = sum(o['amount'] for o in to_node.orders if o['cycle'] <= time - D)
 
         if (conf.CEnableDataSpaceControl):
             to_node_qualified_demand = self.retailer_qualified_demand
 
-        from_node_qualified_demand_list = self.place_order_multiple_supplier(2, time, to_node_qualified_demand, from_node, to_node, all_from_nodes)
-        if (self.SplittedDemandDiff<=0):
-            from_node_qualified_demand = from_node_qualified_demand_list[0]
-            self.SplittedDemandDiff = to_node_qualified_demand-from_node_qualified_demand
+        # V5 FIX MB: V4 reset "SplittedDemandDif" (typo) instead of SplittedDemandDiff, so in Model B almost
+        # every node used a stale split value as qualified demand. The split of the qualified demand among
+        # several suppliers is now computed once per customer node and cycle (see _allocation).
+        if multi_supplier:
+            from_node_qualified_demand = alloc['qd_share'](to_node_qualified_demand)[from_node.node_id]
         else:
-            from_node_qualified_demand = self.SplittedDemandDiff
-            self.SplittedDemandDif = 0
+            from_node_qualified_demand = to_node_qualified_demand
         if (from_node_qualified_demand < 0):
             from_node_qualified_demand = 0
 
         ## Get the demand forecast
-        retailer_forecast_demand = self.Retailer.forecast_demand_exponential(forecast_horizon=conf.CForecastHorizon)
+        # V5 FIX FC: same forecast formula for local and dataspace forecasting (see forecast_demand_history).
+        # Dataspace forecast F(R): end customer demand history. Local forecast F(i): orders received by node i.
+        retailer_forecast_demand = self.forecast_demand_history(self.END_CUSTOMER_ID, time)
         if (FromNode_is_Retailer):
             to_node_forecast_demand = retailer_forecast_demand
-        else:    
-            to_node_forecast_demand = to_node.forecast_demand_exponential(forecast_horizon=conf.CForecastHorizon)
+        else:
+            to_node_forecast_demand = self.forecast_demand_history(from_node.node_id, time)
         demand_forecast = to_node_forecast_demand
         if (conf.CEnableDataSpaceForecast):
             demand_forecast = retailer_forecast_demand
@@ -562,10 +634,12 @@ class SupplyChain:
         if (from_node.stock>=from_node.stock_limit_order_point):
             Amplification = 1.0
 
+        # V5 FIX B: the stock position of a transformation node includes the raw material not yet processed
+        from_node_position = from_node.stock + from_node.raw_stock
         if (conf.CEnableUseForecast):
-            from_node_NFP = from_node.stock+from_node_on_order_quantity-(from_node_qualified_demand + Amplification*demand_forecast)
+            from_node_NFP = from_node_position+from_node_on_order_quantity-(from_node_qualified_demand + Amplification*demand_forecast)
         else:
-            from_node_NFP = from_node.stock+from_node_on_order_quantity-from_node_qualified_demand
+            from_node_NFP = from_node_position+from_node_on_order_quantity-from_node_qualified_demand
         
         from_node_order = max(0, (from_node.stock_order_point-from_node_NFP))
 
@@ -577,6 +651,9 @@ class SupplyChain:
         if (order_downstream>0):
             from_node_order_id = from_node.get_new_order_id()
             from_node.AppendOrder(order_downstream, from_node_order_id, time)
+            # V5 FIX FC: the order placed by from_node is demand observed by its supplier(s)
+            for supplier_id, _ in self.graph.in_edges(from_node.node_id):
+                self.record_demand(supplier_id, time + getattr(conf, 'CInfoDelay', 0), order_downstream)  # V5 INFO DELAY
 
         # Update dataspace history
         self.DataSpace.demand_history_append(from_node.node_id, raw_from_node_order)

@@ -79,8 +79,8 @@ def run_simulation(n_steps=400):
     sc.add_node("Distributor Tier1", stock=200, max_production_rate=0,  initial_demand_forecast=0,  lead_time=2)
     sc.add_node("Distributor Tier2", stock=200, max_production_rate=0,  initial_demand_forecast=0,  lead_time=2)
     # Model A: single manufacturer
-    sc.add_node("Manufacturer", stock=300, max_production_rate=20, initial_demand_forecast=0, lead_time=3)
-    sc.add_node("Supplier",     stock=500, max_production_rate=20, initial_demand_forecast=0, lead_time=4)
+    sc.add_node("Manufacturer", stock=300, max_production_rate=40, initial_demand_forecast=0, lead_time=3)
+    sc.add_node("Supplier",     stock=500, max_production_rate=40, initial_demand_forecast=0, lead_time=4)
 
     sc.add_edge("Distributor Tier1", "Retailer",          capacity=100)
     sc.add_edge("Distributor Tier2", "Distributor Tier1", capacity=100)

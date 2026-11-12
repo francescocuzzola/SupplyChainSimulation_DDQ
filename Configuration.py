@@ -5,6 +5,8 @@ CEnableDataSpaceForecast = False     # Enable DataSpace forecast
 CEnableDataSpaceDDQ = False          # Enable DataSpace DDQ
 CEnableDataSpaceDDQWeigth = False    # Enable DataSpace DDQ with the weigth
 CEnableTwoManufacturer = False       # Enable two manufacturers
+CInfoDelay = 1                       # V5: information delay [cycles], an order becomes visible to the supplier D cycles after it is placed
+CStaticAllocation = False            # V5: Model B baseline, static split proportional to production rate instead of eq. (17)
 
 CStockMaxLevelPU = 2.0              # Stock max level wer to the initial stock level [pu] (MAX)
 CStockLimitOrderPointPU = 1.0       # Stock order point wrt to initial stock level [pu] (YELLOW)
@@ -28,7 +30,7 @@ CLeadTimeMismatch = 0               # Lead time mismatch: actual vs nominal [cyc
 ScenarioCaseSelection = 1       # 1 = Periodic disturbance, 2 = Square demand, 3 = Zeroing of production capability for a period (square)
 
 if (ScenarioCaseSelection == 1):
-    CRetDemanPeriodComp = 70    # 70    # Retailer demand - periodic component amplitude
+    CRetDemanPeriodComp = 110   # V5: 110 (V4: 70), mean demand close to the capacity of the chain
     CRetDemanPeriodPeriod = 20.0    # Retailer demand - periodic component period
 elif (ScenarioCaseSelection == 2):
     CRetDemanPeriodComp = 0.0           # Retailer demand - periodic component amplitude

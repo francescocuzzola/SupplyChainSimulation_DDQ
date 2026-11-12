@@ -9,6 +9,7 @@ class SupplyChainNode:
         self.node_id = node_id
         self.max_stock = conf.CStockMaxLevelPU*initial_stock
         self.production_rate = max_production_rate
+        self.nominal_production_rate = max_production_rate # V5: nominal rate, used by the static allocation baseline
         self.stock_limit_order_point = conf.CStockLimitOrderPointPU*initial_stock # YELLOW zone
         self.stock_order_point = conf.CStockOrderPointPU*initial_stock # RED zone
         self.lead_time = lead_time
@@ -21,8 +22,12 @@ class SupplyChainNode:
         self.next_demand_forecast = initial_demand_forecast
         self.order = 0
         self.next_order = 0        
-        self.debt = 0 
-        self.order_id = 0 
+        self.debt = 0
+        # V5 FIX B: a producing node with an upstream supplier transforms the received material 1:1.
+        # raw_stock is the material received and not yet processed (set in SupplyChain.add_edge).
+        self.transforms = False
+        self.raw_stock = 0
+        self.order_id = 0
         self.orders = deque() # Generated orders
         self.satisfied_orders = deque() # Generated orders
 
@@ -79,6 +84,10 @@ class SupplyChainNode:
             forecast = alpha * order['original_amount'] + (1 - alpha) * forecast
         
         return (forecast)
+
+    def due_amount(self, time):
+        # V5 FIX: total residual quantity of the orders of this node whose lead time has elapsed
+        return sum(o['amount'] for o in self.orders if time >= o['cycle'] + self.lead_time_actual)
 
     def PeekNextOrder(self,time):
         n = len(self.orders) 
@@ -178,6 +187,9 @@ class SupplyChainNode:
         if (self.stock_order_point>self.stock):
             toProduce += (self.stock_order_point-self.stock)
         production_amount = min(self.production_rate, toProduce, limit_production_amount)
+        if (self.transforms): # V5 FIX B: production consumes the material received from the supplier
+            production_amount = max(0, min(production_amount, self.raw_stock))
+            self.raw_stock -= production_amount
         self.stock += production_amount
         self.production_history.append(production_amount)
         return production_amount

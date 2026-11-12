@@ -2,6 +2,7 @@ from SupplyChain import SupplyChain
 import Configuration as Conf
 import time
 
+# V5: capacities doubled (option B, Manufacturer transforms Supplier material; previous effective capacity was 20+20)
 if __name__ == "__main__":
     sc = SupplyChain()
 
@@ -10,11 +11,11 @@ if __name__ == "__main__":
     sc.add_node("Distributor Tier1", stock=200, max_production_rate=0, initial_demand_forecast=0, lead_time=2)
     sc.add_node("Distributor Tier2", stock=200, max_production_rate=0, initial_demand_forecast=0, lead_time=2)
     if (Conf.CEnableTwoManufacturer):
-        sc.add_node("Manufacturer Big", stock=200, max_production_rate=15, initial_demand_forecast=0, lead_time=3)
-        sc.add_node("Manufacturer Small", stock=100, max_production_rate=5, initial_demand_forecast=0, lead_time=2)        
+        sc.add_node("Manufacturer Big", stock=200, max_production_rate=30, initial_demand_forecast=0, lead_time=3)
+        sc.add_node("Manufacturer Small", stock=100, max_production_rate=10, initial_demand_forecast=0, lead_time=2)        
     else:
-        sc.add_node("Manufacturer", stock=300, max_production_rate=20, initial_demand_forecast=0, lead_time=3)
-    sc.add_node("Supplier", stock=500, max_production_rate=20, initial_demand_forecast=0, lead_time=4)
+        sc.add_node("Manufacturer", stock=300, max_production_rate=40, initial_demand_forecast=0, lead_time=3)
+    sc.add_node("Supplier", stock=500, max_production_rate=40, initial_demand_forecast=0, lead_time=4)
 
     # Adding edges
     sc.add_edge("Distributor Tier1", "Retailer", capacity=100)
