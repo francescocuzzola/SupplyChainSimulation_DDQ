@@ -16,7 +16,7 @@ CRetDemanPeriodComp = 10            # Retailer demand - periodic component ampli
 CRetDemanPeriodPeriod = 10.0        # Retailer demand - periodic component period
 CRetDemanCostComp = 10.0            # Retailer demand - constant component
 CForecastAmplif = 1.10              # Amplification effect on the forecast 
-CForecastHorizon = 7                # Forecast horizon
+CForecastHorizon = 3                # Forecast horizon
 
 CLTDDQSafteyMargin = 0.7            # Saftey margin in DDQ for limited transparency
 CFT_FS_DDQSafteyMargin = 0          # Saftey margin in DDQ for full transparency, from stock
