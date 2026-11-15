@@ -491,17 +491,26 @@ class SupplyChain:
                            'qd_share': lambda q, r=ratios: {k: q * v for k, v in r.items()}}
         if getattr(self, '_alloc_key', None) != key:
             self._alloc_key = key
+            # V5 FIX ALLOC (a): eq. (17) is evaluated on the quantity that is actually split, i.e. the whole due
+            # quantity of the customer node (all due orders, FIFO), not only on its oldest due order. Before this
+            # fix the split ratio was computed on the oldest order (mean 48 units, periodic "a") and applied to
+            # the whole due quantity (mean 199 units), so the congestion term K of eq. (17.3) was underestimated
+            # and the lead time term favoured the Manufacturer Small.
+            due_total = to_node.due_amount(time)
+            q_alloc = due_total if due_total > 0 else raw_order
             ratios = {}
             for n in all_from_nodes:
-                q = self.place_order_dual_supplier(1, time, raw_order, n, to_node, all_from_nodes)[0]
-                ratios[n.node_id] = (q / raw_order) if raw_order > 0 else 0.0
-            qd_cache = {}
-            def qd_share(total_qd):
-                if total_qd not in qd_cache:
-                    qd_cache[total_qd] = {n.node_id: self.place_order_multiple_supplier(2, time, total_qd, n, to_node, all_from_nodes)[0]
-                                          for n in all_from_nodes}
-                return qd_cache[total_qd]
-            self._alloc = {'order_ratio': ratios, 'due_total': to_node.due_amount(time), 'qd_share': qd_share}
+                q = self.place_order_dual_supplier(1, time, q_alloc, n, to_node, all_from_nodes)[0]
+                ratios[n.node_id] = (q / q_alloc) if q_alloc > 0 else 0.0
+            # V5 FIX ALLOC (b): the qualified demand that each supplier uses for its own replenishment is split in
+            # proportion to the production rates, consistently with the capacity that serves it. Before this fix
+            # it was split by place_order_multiple_supplier (priority to the shortest lead time), a rule that was
+            # independent of eq. (17) and loaded the Manufacturer Small beyond its capacity share.
+            total_rate = sum(n.nominal_production_rate for n in all_from_nodes)
+            qd_ratios = {n.node_id: n.nominal_production_rate / total_rate for n in all_from_nodes}
+            def qd_share(total_qd, r=qd_ratios):
+                return {k: total_qd * v for k, v in r.items()}
+            self._alloc = {'order_ratio': ratios, 'due_total': due_total, 'qd_share': qd_share}
         return self._alloc
 
     # V5 FIX FC: demand history per node and forecast formula
