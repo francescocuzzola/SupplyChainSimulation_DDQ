@@ -10,8 +10,9 @@ class SupplyChainNode:
         self.max_stock = conf.CStockMaxLevelPU*initial_stock
         self.production_rate = max_production_rate
         self.nominal_production_rate = max_production_rate # V5: nominal rate, used by the static allocation baseline
-        self.stock_limit_order_point = conf.CStockLimitOrderPointPU*initial_stock # YELLOW zone
-        self.stock_order_point = conf.CStockOrderPointPU*initial_stock # RED zone
+        self.stock_limit_order_point = conf.CStockLimitOrderPointPU*initial_stock # V6: nominal level S0, gate of the amplification k
+        self.stock_order_point = conf.CStockOrderPointPU*initial_stock # V6: TOY, replenishment threshold (was TOR in V5)
+        self.stock_red_point = conf.CStockRedPU*initial_stock # V6: TOR, top of red zone, indicator only
         self.lead_time = lead_time
         _MISMATCH_NODES = {"Manufacturer", "Manufacturer Big", "Manufacturer Small", "Supplier"}
         self.lead_time_actual = lead_time + (conf.CLeadTimeMismatch if node_id in _MISMATCH_NODES else 0)
@@ -51,8 +52,8 @@ class SupplyChainNode:
 
         # History
         self.stock_history = [self.stock]  # Track historical stock levels
-        self.stock_TOYdev_history = [self.stock-self.stock_limit_order_point]  # Track historical stock levels TOY deviation
-        self.stock_TORdev_history = [self.stock-self.stock_order_point]  # Track historical stock levels TOR deviation
+        self.stock_TOYdev_history = [self.stock-self.stock_order_point]  # V6: deviation from TOY (replenishment threshold)
+        self.stock_TORdev_history = [self.stock-self.stock_red_point]  # V6: deviation from TOR (top of red)
         self.production_history = [int(max_production_rate/2)] # Set production hostory to half the production rate
         self.debt_history = [0]
 
@@ -196,6 +197,6 @@ class SupplyChainNode:
 
     def stock_history_store(self):
         self.stock_history.append(self.stock)
-        self.stock_TOYdev_history.append(self.stock-self.stock_limit_order_point)  # Track historical stock levels TOY deviation
-        self.stock_TORdev_history.append(self.stock-self.stock_order_point)  # Track historical stock levels TOR deviation
+        self.stock_TOYdev_history.append(self.stock-self.stock_order_point)  # V6: deviation from TOY (replenishment threshold)
+        self.stock_TORdev_history.append(self.stock-self.stock_red_point)  # V6: deviation from TOR (top of red)
         self.debt_history.append(self.debt)

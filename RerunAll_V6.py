@@ -1,8 +1,10 @@
 """
-RerunAll_V5.py
-Reproduce every simulation-based table of the manuscript and Supplementary Material with V5
-(see CHANGES_V5.md). Reference amplitudes: periodic A = 110 (mean demand close to capacity), step A = 70.
-Results are written to results_V5/results_V5.json and results_V5/report_V5.md.
+RerunAll_V6.py
+V6 = V5 with the buffer thresholds relabelled (TOY = 0.7 S0 replenishment threshold, TOR = 0.5 S0 top of red,
+indicator only; amplification k gated at the nominal level S0). Dynamics identical to V5, only ltTOR% changes.
+Reproduce every simulation-based table of the manuscript and Supplementary Material with V6
+(see CHANGES_V5.md and CHANGES_V6.md). Reference amplitudes: periodic A = 110 (mean demand close to capacity), step A = 70.
+Results are written to results_V6/results_V6.json.
 
   Model A, constant / periodic / step demand, six configurations   -> Table 5, Tables S1-S12
   Model A, periodic demand, three DDQ methods                       -> Table S13
@@ -11,7 +13,7 @@ Results are written to results_V5/results_V5.json and results_V5/report_V5.md.
   Node DT1 at the onset of the step, configurations "a" and "d"      -> Table S17
 
 KPI definitions (as in V4): SO%(i) = share of stock history samples equal to 0;
-ltTOR%(i) = share of samples with stock - TOR <= 0; satO/satA(R) = orders/units delivered to the
+ltTOR%(i) = share of samples with stock - TOR <= 0 (V6: TOR = 0.5 S0); ltTOY%(i) = same with TOY = 0.7 S0 (= ltTOR% of V5); satO/satA(R) = orders/units delivered to the
 retailer; satO/satA(FC) = orders/units delivered to final customers; Delay(FC) = mean delay of
 final customer orders beyond the retailer lead time [cycles]; On-time%(R) and MAE_DDQ from
 Retailer.SatisfiedOrdersStats().
@@ -120,10 +122,11 @@ def run(model, scenario, ctrl, ddq='Local', k=None, trace_node=None, static_allo
     out = {'nodes': {}}
     for nid in sc.graph.nodes:
         nd = sc.graph.nodes[nid]['node']
-        s = np.array(nd.stock_history); tor = np.array(nd.stock_TORdev_history)
+        s = np.array(nd.stock_history); tor = np.array(nd.stock_TORdev_history); toy = np.array(nd.stock_TOYdev_history)
         out['nodes'][SHORT[nid]] = {
             'SO': float(np.sum(s == 0) / len(s) * 100),
             'ltTOR': float(np.sum(tor <= 0) / len(s) * 100),
+            'ltTOY': float(np.sum(toy <= 0) / len(s) * 100),
             'mean_stock': float(s.mean())}
     rnode = sc.graph.nodes['Retailer']['node']
     fc = sc.Retailer.satisfied_retailer_orders
@@ -170,6 +173,7 @@ def main():
                     r = run('A', 'periodic', c, d, k=k, amplitude=amp)
                     res.setdefault(key_k, {})[f'{c}|{d}|{k}'] = {'ontime': r['ontime'], 'mae': r['mae'],
                                                                   'ltTOR_M': r['nodes']['M']['ltTOR'],
+                                                                  'ltTOY_M': r['nodes']['M']['ltTOY'],
                                                                   'delay_FC': r['delay_FC'],
                                                                   'bullwhip': r['bullwhip']}
     # stress test of k beyond the range of Table S15 (bullwhip per node, Appendix D text)
@@ -187,8 +191,8 @@ def main():
     for c in 'ad':
         r = run('A', 'step', c, trace_node='Distributor Tier1')
         res['dt1'][c] = [x for x in r['trace'] if 47 <= x['t'] <= 54]
-    os.makedirs(os.path.join(HERE, 'results_V5'), exist_ok=True)
-    with open(os.path.join(HERE, 'results_V5', 'results_V5.json'), 'w', encoding='utf8') as f:
+    os.makedirs(os.path.join(HERE, 'results_V6'), exist_ok=True)
+    with open(os.path.join(HERE, 'results_V6', 'results_V6.json'), 'w', encoding='utf8') as f:
         json.dump(res, f, indent=1)
     print('done')
 

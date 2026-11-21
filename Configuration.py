@@ -8,9 +8,10 @@ CEnableTwoManufacturer = False       # Enable two manufacturers
 CInfoDelay = 1                       # V5: information delay [cycles], an order becomes visible to the supplier D cycles after it is placed
 CStaticAllocation = False            # V5: Model B baseline, static split proportional to production rate instead of eq. (17)
 
-CStockMaxLevelPU = 2.0              # Stock max level wer to the initial stock level [pu] (MAX)
-CStockLimitOrderPointPU = 1.0       # Stock order point wrt to initial stock level [pu] (YELLOW)
-CStockOrderPointPU = 0.7            # Stock order point wrt to initial stock level [pu] (RED)
+CStockMaxLevelPU = 2.0              # TOG: stock max level (physical storage limit) wrt the initial stock level [pu]
+CStockLimitOrderPointPU = 1.0       # V6: nominal stock level S0 [pu]; the amplification k is active only below it (was called TOY in V5)
+CStockOrderPointPU = 0.7            # V6: TOY, replenishment threshold of eq. (2), null planning green zone (was called TOR in V5)
+CStockRedPU = 0.5                   # V6: TOR, top of red zone [pu]; used only for the critical stock indicator ltTOR%, not in the dynamics
 CRetDemanRandComp = 0.0             # Retailer demand - random component
 CRetDemanPeriodComp = 10            # Retailer demand - periodic component amplitude
 CRetDemanPeriodPeriod = 10.0        # Retailer demand - periodic component period
