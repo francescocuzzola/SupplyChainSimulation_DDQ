@@ -4,7 +4,7 @@ V6 = V5 with the buffer thresholds relabelled (TOY = 0.7 S0 replenishment thresh
 indicator only; amplification k gated at the nominal level S0). Dynamics identical to V5, only ltTOR% changes.
 Reproduce every simulation-based table of the manuscript and Supplementary Material with V6
 (see CHANGES_V5.md and CHANGES_V6.md). Reference amplitudes: periodic A = 110 (mean demand close to capacity), step A = 70.
-Results are written to results_V6/results_V6.json.
+Results are written to results_V7/results_V7.json.
 
   Model A, constant / periodic / step demand, six configurations   -> Table 5, Tables S1-S12
   Model A, periodic demand, three DDQ methods                       -> Table S13
@@ -40,7 +40,8 @@ CTRL = {
     'd': dict(CEnableUseForecast=False, CEnableDataSpaceControl=True,  CEnableDataSpaceForecast=False),
     'e': dict(CEnableUseForecast=True,  CEnableDataSpaceControl=True,  CEnableDataSpaceForecast=False),
     'f': dict(CEnableUseForecast=True,  CEnableDataSpaceControl=True,  CEnableDataSpaceForecast=True)}
-DDQ = {'Local': (False, False), 'DS_eq14': (True, False), 'DS_eq16': (True, True)}
+DDQ = {'Local': (False, False, False), 'DS_eq14': (True, False, False), 'DS_eq16': (True, True, False),
+       'DS_proj': (True, False, True)}  # V7: third level, DDQ by forward projection of the chain
 SHORT = {'Retailer': 'R', 'Distributor Tier1': 'DT1', 'Distributor Tier2': 'DT2', 'Manufacturer': 'M',
          'Manufacturer Big': 'M-B', 'Manufacturer Small': 'M-S', 'Supplier': 'S'}
 DEFAULT_AMPLIF = conf.CForecastAmplif
@@ -91,7 +92,7 @@ def run(model, scenario, ctrl, ddq='Local', k=None, trace_node=None, static_allo
     set_scenario(scenario, amplitude)
     for key, val in CTRL[ctrl].items():
         setattr(conf, key, val)
-    conf.CEnableDataSpaceDDQ, conf.CEnableDataSpaceDDQWeigth = DDQ[ddq]
+    conf.CEnableDataSpaceDDQ, conf.CEnableDataSpaceDDQWeigth, conf.CEnableDDQProjection = DDQ[ddq]
     conf.CForecastAmplif = DEFAULT_AMPLIF if k is None else 1.0 + k
     sc = build(model)
     trace = []
@@ -186,13 +187,15 @@ def main():
         for amp in amps:
             for c in CTRL:
                 x = run('A', scen, c, amplitude=amp)
-                x['ontime_DS_eq14'] = run('A', scen, c, 'DS_eq14', amplitude=amp)['ontime']
+                for dq in ('DS_eq14', 'DS_proj'):
+                    y = run('A', scen, c, dq, amplitude=amp)
+                    x['ontime_' + dq], x['mae_' + dq] = y['ontime'], y['mae']
                 res.setdefault('sweep', {})[f'{scen}|{amp}|{c}'] = x
     for c in 'ad':
         r = run('A', 'step', c, trace_node='Distributor Tier1')
         res['dt1'][c] = [x for x in r['trace'] if 47 <= x['t'] <= 54]
-    os.makedirs(os.path.join(HERE, 'results_V6'), exist_ok=True)
-    with open(os.path.join(HERE, 'results_V6', 'results_V6.json'), 'w', encoding='utf8') as f:
+    os.makedirs(os.path.join(HERE, 'results_V7'), exist_ok=True)
+    with open(os.path.join(HERE, 'results_V7', 'results_V7.json'), 'w', encoding='utf8') as f:
         json.dump(res, f, indent=1)
     print('done')
 

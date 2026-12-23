@@ -1,3 +1,4 @@
+import copy
 import networkx as nx
 from networkx.drawing.nx_pydot import graphviz_layout
 from networkx.drawing.nx_pydot import write_dot
@@ -112,6 +113,10 @@ class Retailer:
         return metrics        
 
     def Calculate_Ratailer_Order(self, retailer_forcast, time):
+        # V7 stochastic tests: one normal draw per cycle from the stream of the replication (common random numbers)
+        noise = 0
+        if getattr(conf, 'CDemandNoiseSigma', 0) > 0:
+            noise = int(round(self.rng_demand.normal(0.0, conf.CDemandNoiseSigma)))
         k=(2.0*math.pi)/conf.CRetDemanPeriodPeriod
         random_fluctuation = conf.CRetDemanRandComp*int(random.randint(-5, 5))  # Random variability
         random_fluctuation = 0
@@ -122,9 +127,9 @@ class Retailer:
         elif (conf.ScenarioCaseSelection == 2):
             if (time >= conf.CRetDemanCostAnomalyStart) & (time <= conf.CRetDemanCostAnomalyStop):
                 anomaly_variation = conf.CRetDemanCostCompAnomalyVar
-        amount = retailer_forcast + random_fluctuation + cyclical_variation + anomaly_variation
+        amount = retailer_forcast + random_fluctuation + cyclical_variation + anomaly_variation + noise
         if (conf.CEnableRetDemandConst):
-            amount = conf.CRetDemanCostComp + random_fluctuation + cyclical_variation + anomaly_variation
+            amount = conf.CRetDemanCostComp + random_fluctuation + cyclical_variation + anomaly_variation + noise
         if (amount < 0):
             amount = 0
         return amount
@@ -238,15 +243,15 @@ class Retailer:
         else:
             if (self.firstTimeDDQ):
                 self.firstTimeDDQ = False
-                self.min_orderAmount = (self.satisfied_retailer_orders[0])['amount']
-                self.max_orderAmount = (self.satisfied_retailer_orders[0])['amount']
+                self.min_orderAmount = (self.satisfied_retailer_orders[0])['original_amount']  # V7 FIX local DDQ: amount ordered by the end customer, not the residual after partial deliveries
+                self.max_orderAmount = (self.satisfied_retailer_orders[0])['original_amount']  # V7 FIX local DDQ
                 self.min_satisfactionTime = (self.satisfied_retailer_orders[0])['cycle_closed']-(self.satisfied_retailer_orders[0])['cycle_created']
                 self.max_satisfactionTime = (self.satisfied_retailer_orders[0])['cycle_closed']-(self.satisfied_retailer_orders[0])['cycle_created']
                 self.min_orderAmount_satisfactionTime = self.min_satisfactionTime
                 self.max_orderAmount_satisfactionTime = self.max_satisfactionTime
                 print('*** new max_satisfactionTime: '+str(self.max_satisfactionTime))
             for i in range(1, n+1):
-                satsfiedOrderAmount = self.satisfied_retailer_orders[i-1]['amount']
+                satsfiedOrderAmount = self.satisfied_retailer_orders[i-1]['original_amount']  # V7 FIX local DDQ
                 satsfiedSatisfactionTime = (self.satisfied_retailer_orders[i-1])['cycle_closed']-(self.satisfied_retailer_orders[i-1])['cycle_created']
                 if (self.min_orderAmount>satsfiedOrderAmount):
                     self.min_orderAmount=satsfiedOrderAmount
@@ -285,6 +290,9 @@ class SupplyChain:
         self.DataSpace = DataSpace.DataSpaceForSupplyChain()
         self.retailer_order_counter = 0
         self.Retailer = Retailer()
+        seed = getattr(conf, 'CRandomSeed', 0)
+        self.Retailer.rng_demand = np.random.default_rng([seed, 1])  # V7 stochastic tests: demand noise stream
+        self.rng_slip = np.random.default_rng([seed, 2])            # V7 stochastic tests: delivery slip stream
 
         # Management of mutiple manufactures (simplified: assumes max 2 manufacturers)
         self.SplittedOrderDiff = 0  
@@ -305,7 +313,30 @@ class SupplyChain:
             to_node_obj.transforms = True
         self.DataSpace.add_edge(from_node, to_node, capacity)
 
+    def ProjectionDDQ(self, amount):
+        """V7: DDQ by forward projection. The chain is projected from its state at the start of the current cycle
+        (the state shared in the dataspace), with the control rules of every node, the new end customer order and no
+        further end customer demand; the DDQ is the number of cycles after which the projection delivers the order.
+        Because the end customer orders are served first in first out, later demand cannot delay this order, so in a
+        deterministic run the projection is exact: it is the upper bound of the accuracy of a promise."""
+        time = self._t_now
+        twin = copy.deepcopy(self._snapshot)
+        twin._is_projection = True
+        target = twin.retailer_order_counter + 1
+        twin.Retailer.Calculate_Ratailer_Order = lambda forecast, t, a=amount, t0=time: a if t == t0 else 0
+        horizon = getattr(conf, 'CDDQProjectionHorizon', 400)
+        for s in range(time, time + horizon):
+            twin.simulate_step(s)
+            for o in twin.Retailer.satisfied_retailer_orders:
+                if o['order_id'] == target:
+                    return o['cycle_closed'] - o['cycle_created']
+        return horizon
+
     def DataSpaceDDQ(self, amount, retailer_lead_time):
+        if getattr(self, '_is_projection', False):
+            return 0  # no promise is needed inside a projection
+        if getattr(conf, 'CEnableDDQProjection', False):
+            return self.ProjectionDDQ(amount)
         retailer_id = None
         for node_id in self.graph.nodes:
             if len(list(self.graph.out_edges(node_id))) == 0:
@@ -317,17 +348,21 @@ class SupplyChain:
             input('Strike a button')
             return self.LocalDDQ(amount, retailer_lead_time)
         
+        # V7 FIX DDQ: qd(R) = end customer orders received and not yet delivered (before the new order is appended)
+        retailer_qd = self.Retailer.get_retailer_qualified_demand()
         ddq_mult = self.DataSpace.calculate_ddq_multiple_from_dataspace(
             amount_needed = amount,
             starting_node_id = retailer_id,
             retailer_lead_time = retailer_lead_time,
-            supply_chain_graph = self.graph)
-                
+            supply_chain_graph = self.graph,
+            retailer_qd = retailer_qd)
+
         ddq_linear = self.DataSpace.calculate_ddq_linear_from_dataspace(
             amount_needed = amount,
             retailer_node_id = retailer_id,
             retailer_lead_time = retailer_lead_time,
-            supply_chain_graph = self.graph)
+            supply_chain_graph = self.graph,
+            retailer_qd = retailer_qd)
 
         if (conf.CEnableTwoManufacturer):
             ddq = ddq_mult
@@ -585,6 +620,12 @@ class SupplyChain:
                 due_total = to_node.due_amount(time)
         due_share = due_total * split_ratio
         from_node_variation_request = min(due_share, max(0, from_node.stock))
+        # V7 stochastic tests: a due delivery between nodes slips by one cycle with probability CDeliverySlipProb
+        # (one draw per edge and cycle, so that every configuration sees the same random numbers; never in a projection,
+        # which assumes nominal behaviour)
+        if (not FromNode_is_Retailer) and getattr(conf, 'CDeliverySlipProb', 0) > 0 and not getattr(self, '_is_projection', False):
+            if self.rng_slip.random() < conf.CDeliverySlipProb:
+                from_node_variation_request = 0
         from_node.debt = due_share - from_node_variation_request
         
         ## Update the stock levels for material transfer
@@ -674,6 +715,11 @@ class SupplyChain:
         return from_node_variation_request
 
     def simulate_step(self, time):
+        self._t_now = time
+        if conf.CEnableDataSpaceDDQ and getattr(conf, 'CEnableDDQProjection', False) and not getattr(self, '_is_projection', False):
+            self._snapshot = None
+            self._snapshot = copy.deepcopy(self)  # V7: state at the start of cycle t, used by ProjectionDDQ
+
         ### INITIALISE DATASPACE
         if (time == 0):
             for node_id in self.graph.nodes:

@@ -67,6 +67,14 @@ class DataSpaceForSupplyChain:
             return -1
         return node.qualified_demand_history[-1]
 
+    def get_true_qualified_demand(self, node_id, customer_id):
+        """V7 FIX DDQ: qualified demand of node_id, i.e. the open orders that its customer has placed on it.
+        get_qualified_demand(customer_id) returns the open orders placed by customer_id on its suppliers
+        (its on-order quantity), which for a single supplier is the qualified demand of that supplier."""
+        if customer_id is None:
+            return 0
+        return max(0, self.get_qualified_demand(customer_id))
+
     def get_last_stockdeviation(self, node_id):
         if node_id not in self.graph.nodes:
             return -1
@@ -106,7 +114,7 @@ class DataSpaceForSupplyChain:
             current_node_id = upstream_node_id
         return path
 
-    def _analyze_linear_path_for_ddq(self, retailer_node_id, upstream_path, amount_needed, supply_chain_graph):
+    def _analyze_linear_path_for_ddq(self, retailer_node_id, upstream_path, amount_needed, supply_chain_graph, retailer_qd=0):
         """
         Analyzes a single path for a linear supply chain to calculate DDQ
         """
@@ -122,9 +130,11 @@ class DataSpaceForSupplyChain:
         can_fulfill_from_stock = False
         
         stock_retailer = self.get_last_stock(retailer_node_id)
-        debt_retailer = 0*self.get_last_demand(retailer_node_id) # DISABLED
-        qualified_demand_retailer = self.get_qualified_demand(retailer_node_id) 
-        if (amount_needed<=(stock_retailer-debt_retailer-qualified_demand_retailer)):
+        debt_retailer = 0
+        # V7 FIX DDQ: the new order is served after the open end customer orders (FIFO), so the retailer stock must
+        # cover qd(R) + O. V6 subtracted the on-order quantity of the retailer (get_qualified_demand) instead of qd(R).
+        qualified_demand_retailer = retailer_qd
+        if (amount_needed<=(stock_retailer-qualified_demand_retailer)):
             can_fulfill_from_stock = True
             lead_time_to_fulfillment = 0
             production_cycles_needed = 0
@@ -145,14 +155,23 @@ class DataSpaceForSupplyChain:
                 'path_analysis': path_analysis
             }
 
-        remain_amount = (amount_needed-(stock_retailer))
+        # V7 FIX DDQ, eq. (13.3): the net availability along the path starts from the retailer stock net of qd(R),
+        # counted once (Appendix J2); V6 ignored both the retailer stock and qd(R) in the upstream scan.
+        accumulated_stock = stock_retailer - qualified_demand_retailer
+        downstream_id = retailer_node_id
         for node_id in upstream_path:
             stock = self.get_last_stock(node_id)
-            debt = 0*self.get_last_demand(node_id)  # DISABLED
-            qualified_demand = self.get_qualified_demand(node_id)
-            
+            debt = 0
+            # V7 FIX DDQ, eq. (14): the weight uses the qualified demand of node k (open orders of its customer);
+            # V6 used the on-order quantity of node k.
+            qualified_demand = self.get_true_qualified_demand(node_id, downstream_id)
+            # V7 FIX DDQ, eq. (13): L(i) is the inbound lead time of node i (Table 2), so material shipped by node k
+            # reaches the retailer after the lead times of the nodes below k; L(R) is added by the caller. V6 used L(k).
+            lt_node = downstream_id
+            downstream_id = node_id
+                        
             capacity = self.get_node_capacity(node_id, supply_chain_graph)
-            lead_time = self.get_node_lead_time(node_id, supply_chain_graph)
+            lead_time = self.get_node_lead_time(lt_node, supply_chain_graph)
             
             if (conf.CEnableDataSpaceDDQWeigth):
                 if ((stock+qualified_demand)>0):
@@ -166,14 +185,12 @@ class DataSpaceForSupplyChain:
 
             if stock > 0:
                 accumulated_stock += stock
-            if debt > 0:
-                accumulated_debt += debt
-            
+
             if capacity > 0:
                 accumulated_production += capacity
                 if capacity < bottleneck_capacity:
                     bottleneck_capacity = capacity
-            
+
             path_analysis.append({
                 'node_id': node_id,
                 'stock': stock,
@@ -196,7 +213,7 @@ class DataSpaceForSupplyChain:
 
         if fulfillment_node is None: # There is not enough stock in the supply chain 
             net_stock_available = accumulated_stock+accumulated_production
-            shortage = amount_needed - max(0, net_stock_available)
+            shortage = amount_needed - net_stock_available   # V7: net availability may be negative (qd(R) > stock)
             
             if bottleneck_capacity > 0 and bottleneck_capacity != float('inf'):
                 #production_cycles_needed = math.ceil(shortage / bottleneck_capacity)
@@ -225,7 +242,7 @@ class DataSpaceForSupplyChain:
             'path_analysis': path_analysis
         }
 
-    def calculate_ddq_linear_from_dataspace(self, amount_needed, retailer_node_id, retailer_lead_time, supply_chain_graph):
+    def calculate_ddq_linear_from_dataspace(self, amount_needed, retailer_node_id, retailer_lead_time, supply_chain_graph, retailer_qd=0):
         retailer_upstream_path = self._get_upstream_path(retailer_node_id)
         if not retailer_upstream_path:
             input('*** ERROR: strike a button')
@@ -233,9 +250,10 @@ class DataSpaceForSupplyChain:
         
         analysis = self._analyze_linear_path_for_ddq(
             retailer_node_id,
-            retailer_upstream_path, 
-            amount_needed, 
-            supply_chain_graph)
+            retailer_upstream_path,
+            amount_needed,
+            supply_chain_graph,
+            retailer_qd)
         
         if analysis['can_fulfill_from_stock']:
             ddq = retailer_lead_time + analysis['lead_time_to_fulfillment'] + conf.CFT_FS_DDQSafteyMargin
@@ -362,16 +380,16 @@ class DataSpaceForSupplyChain:
             'all_paths': path_analyses
         }
 
-    def _analyze_multiple_paths_for_ddq(self, retailer_node_id, all_upstream_paths, amount_needed, supply_chain_graph):
+    def _analyze_multiple_paths_for_ddq(self, retailer_node_id, all_upstream_paths, amount_needed, supply_chain_graph, retailer_qd=0):
         """
         Analyzes all possible upstream paths and determines the best fulfillment strategy
         Returns: Dictionary with analysis of all paths and the optimal fulfillment plan
         """
 
         stock_retailer = self.get_last_stock(retailer_node_id)
-        debt_retailer = self.get_last_demand(retailer_node_id)
-        qualified_demand_retailer = self.get_qualified_demand(retailer_node_id)       
-        if (amount_needed<=(stock_retailer-debt_retailer-qualified_demand_retailer)):
+        debt_retailer = 0
+        qualified_demand_retailer = retailer_qd   # V7 FIX DDQ, as in the linear case
+        if (amount_needed<=(stock_retailer-qualified_demand_retailer)):
             can_fulfill_from_stock = True
             cumulative_lead_time = 0
             lead_time_to_fulfillment = 0
@@ -416,15 +434,28 @@ class DataSpaceForSupplyChain:
             lead_time_to_fulfillment = 0
             can_fulfill_from_stock = False
             
+            # V7 FIX DDQ: start from the retailer stock net of qd(R), counted once; V6 subtracted the last order
+            # placed by every node of the path ("debt") and ignored the retailer stock.
+            accumulated_stock = stock_retailer - qualified_demand_retailer
+            downstream_id = retailer_node_id
             for node_id in upstream_path:
                 stock = self.get_last_stock(node_id)
-                debt = self.get_last_demand(node_id)
-                qualified_demand = self.get_qualified_demand(node_id)
-                
+                debt = 0
+                qualified_demand = self.get_true_qualified_demand(node_id, downstream_id)
+                # V7 FIX DDQ, eq. (13): L(i) is the inbound lead time of node i (Table 2), so material shipped by node k
+                # reaches the retailer after the lead times of the nodes below k; L(R) is added by the caller. V6 used L(k).
+                lt_node = downstream_id
+                downstream_id = node_id
+
                 capacity = self.get_node_capacity(node_id, supply_chain_graph)
-                lead_time = self.get_node_lead_time(node_id, supply_chain_graph)
-                
-                cumulative_lead_time += lead_time
+                lead_time = self.get_node_lead_time(lt_node, supply_chain_graph)
+
+                # V7: weight of eq. (20.1), as in the linear case (V6 used no weight on multiple paths)
+                if (conf.CEnableDataSpaceDDQWeigth) and ((stock+qualified_demand)>0):
+                    weight = qualified_demand / (stock+qualified_demand)
+                else:
+                    weight = 1.
+                cumulative_lead_time += lead_time*weight
                 
                 if stock > 0:
                     accumulated_stock += stock
@@ -449,7 +480,7 @@ class DataSpaceForSupplyChain:
                     'accumulated_debt': accumulated_debt
                 })
 
-                accumulated_net_stock_at_this_node = (accumulated_stock+accumulated_production - accumulated_debt)
+                accumulated_net_stock_at_this_node = (accumulated_stock+accumulated_production)
 
                 if (fulfillment_node is None) and (accumulated_net_stock_at_this_node >= amount_needed):
                     fulfillment_node = node_id
@@ -458,7 +489,7 @@ class DataSpaceForSupplyChain:
 
             # Calculate fulfillment metrics for this path
             if fulfillment_node is None:
-                net_stock_available = accumulated_stock+accumulated_production - accumulated_debt
+                net_stock_available = accumulated_stock+accumulated_production
                 shortage = amount_needed - net_stock_available
                 #shortage = amount_needed - max(0, net_stock_available)
                 
@@ -528,7 +559,7 @@ class DataSpaceForSupplyChain:
             'num_paths_analyzed': len(path_analyses)
         }
 
-    def calculate_ddq_multiple_from_dataspace(self, amount_needed, starting_node_id, retailer_lead_time, supply_chain_graph):
+    def calculate_ddq_multiple_from_dataspace(self, amount_needed, starting_node_id, retailer_lead_time, supply_chain_graph, retailer_qd=0):
         """
         Calculate DDQ considering all possible upstream paths in the supply chain
         """
@@ -543,7 +574,8 @@ class DataSpaceForSupplyChain:
             starting_node_id,
             all_upstream_paths, 
             amount_needed, 
-            supply_chain_graph
+            supply_chain_graph,
+            retailer_qd   # V7 FIX 4: qd(R) was not passed, so the multi-path DDQ used qd(R) = 0
         )
         
         if multi_path_analysis is None:
