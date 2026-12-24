@@ -24,7 +24,7 @@ CRetDemanCostComp = 10.0            # Retailer demand - constant component
 CForecastAmplif = 1.10              # Amplification effect on the forecast 
 CForecastHorizon = 3                # Forecast horizon
 
-CLTDDQSafteyMargin = 0.7            # Saftey margin in DDQ for limited transparency
+CLTDDQSafteyMargin = 0.5            # Safety margin of the local DDQ: 0.5 cycles = rounding to the nearest cycle
 CFT_FS_DDQSafteyMargin = 0          # Saftey margin in DDQ for full transparency, from stock
 CFT_FP_DDQSafteyMargin = 0          # Saftey margin in DDQ for full transparency, from production
 
