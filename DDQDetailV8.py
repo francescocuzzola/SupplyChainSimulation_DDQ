@@ -1,10 +1,10 @@
-"""DDQDetailV7.py: mean quoted lead time, mean actual lead time, On-time% and MAE of every DDQ method, Model A,
-periodic (A = 110) and step (A = 70) disturbance. Used for Section 6.2.3, Note 1 and Appendix F.
-Output: results_V7/ddq_detail_V7.json"""
+"""DDQDetailV8.py: mean quoted lead time, mean actual lead time, On-time% and MAE of every DDQ method, Model A,
+periodic (A = 90) and step (A = 70) disturbance. Used for Section 6.2.3, Note 1 and Appendix F.
+Output: results_V8/ddq_detail_V8.json"""
 import os, sys, json
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, HERE)
-import RerunAll_V7 as R, SupplyChain as SCm
+import RerunAll_V8 as R, SupplyChain as SCm
 cap = {}
 orig = SCm.SupplyChain.SatisfiedOrdersStats if hasattr(SCm.SupplyChain, 'SatisfiedOrdersStats') else None
 cls = [getattr(SCm, n) for n in dir(SCm) if isinstance(getattr(SCm, n), type) and hasattr(getattr(SCm, n), 'SatisfiedOrdersStats')][0]
@@ -21,4 +21,4 @@ for scen in ('periodic', 'step'):
             r = R.run('A', scen, c, m)
             out[f'{scen}|{c}|{m}'] = {'ontime': r['ontime'], 'mae': r['mae'], 'quoted': cap['q'], 'actual': cap['a']}
             print(scen, c, m, f"{r['ontime']:5.1f} {r['mae']:4.2f} quoted {cap['q']:4.2f} actual {cap['a']:4.2f}", flush=True)
-json.dump(out, open(os.path.join(HERE, 'results_V7', 'ddq_detail_V7.json'), 'w'), indent=1)
+json.dump(out, open(os.path.join(HERE, 'results_V8', 'ddq_detail_V8.json'), 'w'), indent=1)

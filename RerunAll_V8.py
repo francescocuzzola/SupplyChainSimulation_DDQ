@@ -3,13 +3,13 @@ RerunAll_V6.py
 V6 = V5 with the buffer thresholds relabelled (TOY = 0.7 S0 replenishment threshold, TOR = 0.5 S0 top of red,
 indicator only; amplification k gated at the nominal level S0). Dynamics identical to V5, only ltTOR% changes.
 Reproduce every simulation-based table of the manuscript and Supplementary Material with V6
-(see CHANGES_V5.md and CHANGES_V6.md). Reference amplitudes: periodic A = 110 (mean demand close to capacity), step A = 70.
-Results are written to results_V7/results_V7.json.
+(see CHANGES_V5.md and CHANGES_V6.md). Reference amplitudes: periodic A = 90 (mean demand 84% of capacity), step A = 70.
+Results are written to results_V8/results_V8.json.
 
   Model A, constant / periodic / step demand, six configurations   -> Table 5, Tables S1-S12
   Model A, periodic demand, three DDQ methods                       -> Table S13
   Model B, periodic and step demand, six configurations, allocation of eq. (17) and static split -> Table S14
-  Sensitivity to k (CForecastAmplif = 1 + k), periodic demand, A = 110 and A = 70 -> Table S15
+  Sensitivity to k (CForecastAmplif = 1 + k), periodic demand, A = 90 and A = 70 -> Table S15
   Node DT1 at the onset of the step, configurations "a" and "d"      -> Table S17
 
 KPI definitions (as in V4): SO%(i) = share of stock history samples equal to 0;
@@ -31,7 +31,7 @@ import Configuration as conf
 from SupplyChain import SupplyChain
 
 N_STEPS = 400
-A_PERIODIC = 110   # reference amplitude of the periodic disturbance (V4: 70)
+A_PERIODIC = 90    # V8: reference amplitude of the periodic disturbance, mean demand 33.6 = 84% of capacity (V7: 110 = 100%)
 A_STEP = 70        # amplitude of the step disturbance
 CTRL = {
     'a': dict(CEnableUseForecast=False, CEnableDataSpaceControl=False, CEnableDataSpaceForecast=False),
@@ -45,6 +45,7 @@ DDQ = {'Local': (False, False, False), 'DS_eq14': (True, False, False), 'DS_eq16
 SHORT = {'Retailer': 'R', 'Distributor Tier1': 'DT1', 'Distributor Tier2': 'DT2', 'Manufacturer': 'M',
          'Manufacturer Big': 'M-B', 'Manufacturer Small': 'M-S', 'Supplier': 'S'}
 DEFAULT_AMPLIF = conf.CForecastAmplif
+SHARE_B = {'Manufacturer Big': 30 / 40, 'Manufacturer Small': 10 / 40}  # production shares in Model B
 
 
 def set_scenario(name, amplitude=None):
@@ -146,8 +147,18 @@ def run(model, scenario, ctrl, ddq='Local', k=None, trace_node=None, static_allo
     for nid in sc.graph.nodes:
         sups = [u for u, _ in sc.graph.in_edges(nid)]
         if sups and fc.var() > 0:
-            placed = np.array([sum(h.get(u, {}).get(t, 0) for u in sups) for t in range(N_STEPS)])
-            out['bullwhip'][SHORT[nid]] = float(placed.var() / fc.var())
+            # V8 FIX A4: orders placed by node i (V7 summed the demand recorded at its suppliers, which in Model B
+            # duplicated the orders of DT2 and merged the orders of the two manufacturers at the Supplier)
+            ph = getattr(sc, 'placed_hist', {}).get(nid, {})
+            placed = np.array([ph.get(t, 0) for t in range(N_STEPS)])
+            # V8 FIX A4: a manufacturer of Model B serves a share of the demand (its production share), so its ratio
+            # is taken with respect to the variance of that share of the end customer demand
+            share = SHARE_B.get(nid, 1.0) if model == 'B' else 1.0
+            out['bullwhip'][SHORT[nid]] = float(placed.var() / (share ** 2 * fc.var()))
+    if model == 'B' and fc.var() > 0:
+        # manufacturing tier as a whole (orders of both manufacturers), comparable with BW(M) of Model A
+        tot = np.array([sum(getattr(sc, 'placed_hist', {}).get(m, {}).get(t, 0) for m in SHARE_B) for t in range(N_STEPS)])
+        out['bullwhip']['M'] = float(tot.var() / fc.var())
     if trace_node:
         out['trace'] = trace
     return out
@@ -183,7 +194,7 @@ def main():
             r = run('A', 'periodic', c, k=k)
             res.setdefault('k_stress', {})[f'{c}|{k}'] = {'bullwhip': r['bullwhip'], 'delay_FC': r['delay_FC']}
     # amplitude sweep (Supplementary Material): all configurations, Model A, local and dataspace DDQ
-    for scen, amps in [('periodic', (70, 90, 110, 130)), ('step', (70, 110, 150, 200))]:
+    for scen, amps in [('periodic', (30, 50, 70, 90, 110, 130)), ('step', (70, 110, 150, 200))]:
         for amp in amps:
             for c in CTRL:
                 x = run('A', scen, c, amplitude=amp)
@@ -194,8 +205,8 @@ def main():
     for c in 'ad':
         r = run('A', 'step', c, trace_node='Distributor Tier1')
         res['dt1'][c] = [x for x in r['trace'] if 47 <= x['t'] <= 54]
-    os.makedirs(os.path.join(HERE, 'results_V7'), exist_ok=True)
-    with open(os.path.join(HERE, 'results_V7', 'results_V7.json'), 'w', encoding='utf8') as f:
+    os.makedirs(os.path.join(HERE, 'results_V8'), exist_ok=True)
+    with open(os.path.join(HERE, 'results_V8', 'results_V8.json'), 'w', encoding='utf8') as f:
         json.dump(res, f, indent=1)
     print('done')
 

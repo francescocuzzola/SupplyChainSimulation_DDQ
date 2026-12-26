@@ -52,6 +52,11 @@ class DataSpaceForSupplyChain:
         return node.demand_history[-1]
     
     def get_last_stock(self, node_id):
+        # V8 FIX A2: the dataspace shows the current state of the nodes ("real time visibility", Sections 5.4 and 6.2.2).
+        # V7 returned the value published by each node in the middle of the previous cycle, before its inbound delivery.
+        lg = getattr(self, 'live_graph', None)
+        if lg is not None and node_id in lg.nodes:
+            return lg.nodes[node_id]['node'].stock
         if node_id not in self.graph.nodes:
             return -1
         node = self.graph.nodes[node_id]['node']
@@ -60,6 +65,9 @@ class DataSpaceForSupplyChain:
         return node.stock_history[-1]
 
     def get_qualified_demand(self, node_id):
+        lg = getattr(self, 'live_graph', None)  # V8 FIX A2: current open orders of the node
+        if lg is not None and node_id in lg.nodes:
+            return lg.nodes[node_id]['node'].get_qualified_demand()
         if node_id not in self.graph.nodes:
             return -1
         node = self.graph.nodes[node_id]['node']

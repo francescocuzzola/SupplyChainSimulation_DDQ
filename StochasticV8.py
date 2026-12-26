@@ -1,15 +1,15 @@
 """
-StochasticV7.py
-Exploratory stochastic replications of Model A (Appendix I, Table S20), rebuilt for V7 with the three DDQ levels.
+StochasticV8.py
+Exploratory stochastic replications of Model A (Appendix I, Table S20), rebuilt for V7 with the three DDQ levels, rerun with V8.
 Settings:
   - demand noise: normal noise with standard deviation sigma added to the end customer demand, truncated at zero:
-    sigma = 10, 20, 30 with the periodic disturbance (A = 110), sigma = 2, 5, 10 with the step disturbance (A = 70);
-  - delivery slips: every due delivery between nodes slips by one cycle with probability p = 0.1, 0.2 (periodic A = 110).
-First campaign (sigma = 2, 5, 10; p = 0.2) kept in results_V7/stochastic_V7_sigma2-10.json.
+    sigma = 10, 20, 30 with the periodic disturbance (A = 90), sigma = 2, 5, 10 with the step disturbance (A = 70);
+  - delivery slips: every due delivery between nodes slips by one cycle with probability p = 0.1, 0.2 (periodic A = 90).
+First campaign (sigma = 2, 5, 10; p = 0.2) kept in results_V8/stochastic_V8_sigma2-10.json.
 30 replications per setting; replication r uses seed r for every configuration and DDQ method (common random numbers).
 The dynamics do not depend on the DDQ method, so Delay(FC) and BW(M) are taken from the run with the local DDQ.
 The projection assumes nominal behaviour: it does not know the noise of the replication.
-Output: results_V7/stochastic_V7.json (per replication values and summary).
+Output: results_V8/stochastic_V8.json (per replication values and summary).
 """
 import os, sys, io, json, math
 from concurrent.futures import ProcessPoolExecutor
@@ -18,16 +18,16 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 N_REP = 30
 # Final design (Table S20): the noise is truncated at zero, which raises the mean demand; the levels are therefore
-# proportioned to the demand of each scenario (periodic A = 110: mean 39.9, std about 46, mean with sigma = 30: 41.7;
+# proportioned to the demand of each scenario (V8 periodic reference A = 90: mean 33.6; at A = 110 the mean was 39.9 and 41.7 with sigma = 30;
 # step: base demand 10, mean 13.7, with sigma = 10: 14.8).
 SETTINGS = [('periodic', 'sigma', 10.0), ('periodic', 'sigma', 20.0), ('periodic', 'sigma', 30.0),
             ('step', 'sigma', 2.0), ('step', 'sigma', 5.0), ('step', 'sigma', 10.0),
             ('periodic', 'slip', 0.1), ('periodic', 'slip', 0.2)]
 SETTINGS_FIRST = [('periodic', 'sigma', 2.0), ('periodic', 'sigma', 5.0), ('periodic', 'sigma', 10.0),
                   ('step', 'sigma', 2.0), ('step', 'sigma', 5.0), ('step', 'sigma', 10.0), ('periodic', 'slip', 0.2)]
-OUT = 'stochastic_V7.json'
-if len(sys.argv) > 1 and sys.argv[1] == 'first':   # python StochasticV7.py first -> first campaign, sigma = 2, 5, 10
-    SETTINGS, OUT = SETTINGS_FIRST, 'stochastic_V7_sigma2-10.json'
+OUT = 'stochastic_V8.json'
+if len(sys.argv) > 1 and sys.argv[1] == 'first':   # python StochasticV8.py first -> first campaign, sigma = 2, 5, 10
+    SETTINGS, OUT = SETTINGS_FIRST, 'stochastic_V8_sigma2-10.json'
 CFGS = 'abcdef'
 METHODS = ('Local', 'DS_eq14', 'DS_eq16', 'DS_proj')
 
@@ -35,7 +35,7 @@ METHODS = ('Local', 'DS_eq14', 'DS_eq16', 'DS_proj')
 def one(task):
     scen, kind, val, rep, cfg, method = task
     sys.path.insert(0, HERE)
-    import RerunAll_V7 as R
+    import RerunAll_V8 as R
     R.conf.CRandomSeed = rep
     R.conf.CDemandNoiseSigma = val if kind == 'sigma' else 0.0
     R.conf.CDeliverySlipProb = val if kind == 'slip' else 0.0
@@ -78,8 +78,8 @@ def main():
                    for r in range(N_REP))
         row['ranking_holds_in'] = int(wins)
         summary[key] = row
-    os.makedirs(os.path.join(HERE, 'results_V7'), exist_ok=True)
-    with open(os.path.join(HERE, 'results_V7', OUT), 'w', encoding='utf8') as f:
+    os.makedirs(os.path.join(HERE, 'results_V8'), exist_ok=True)
+    with open(os.path.join(HERE, 'results_V8', OUT), 'w', encoding='utf8') as f:
         json.dump({'settings': [list(x) for x in SETTINGS], 'n_rep': N_REP, 'summary': summary, 'raw': raw}, f, indent=1)
     print('done')
 

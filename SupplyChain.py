@@ -58,7 +58,7 @@ class Retailer:
         plt.grid(True, alpha=0.3)
         
         # Statistiche
-        on_time_pct = np.sum(deviations <= 0) / len(deviations) * 100
+        on_time_pct = np.sum(deviations >= 0) / len(deviations) * 100  # V8 FIX B4
         stats_text = f'Num Orders={len(deviations)}\nOn-Time: {on_time_pct:.1f}%\n'
         plt.text(0.01, 0.98, stats_text, transform=plt.gca().transAxes,
                 fontsize=11, verticalalignment='top',
@@ -76,16 +76,17 @@ class Retailer:
         actual_lead_times = [(o['cycle_closed'] - o['cycle_created']) 
                             for o in self.satisfied_retailer_orders]
         ddq_estimates = [o['DDQ'] for o in self.satisfied_retailer_orders]
-        ddq_deviations = [(o['cycle_closed'] - o['cycle_created'])-o['DDQ'] 
+        # V8 FIX B4: errDDQ = DDQ - actual fulfilment time, as eq. (6): positive = conservative, negative = late
+        ddq_deviations = [o['DDQ'] - (o['cycle_closed'] - o['cycle_created'])
                             for o in self.satisfied_retailer_orders]
         amounts = [o['amount'] for o in self.satisfied_retailer_orders]
 
         # Metrics calculation
         self.simple_ddq_histogram(ddq_deviations)
         total_orders = len(self.satisfied_retailer_orders)
-        on_time = len([ddqd for ddqd in ddq_deviations if ddqd <= 0])
-        early = len([ddqd for ddqd in ddq_deviations if ddqd < 0])
-        late = len([ddqd for ddqd in ddq_deviations if ddqd > 0])
+        on_time = len([ddqd for ddqd in ddq_deviations if ddqd >= 0])
+        early = len([ddqd for ddqd in ddq_deviations if ddqd > 0])
+        late = len([ddqd for ddqd in ddq_deviations if ddqd < 0])
         total_delay_absolute = sum(np.abs(delays)) 
         
         metrics = {
@@ -125,7 +126,7 @@ class Retailer:
         if (conf.ScenarioCaseSelection == 1):
             cyclical_variation = int(conf.CRetDemanPeriodComp*math.sin(k*time))  # Cyclical demand      
         elif (conf.ScenarioCaseSelection == 2):
-            if (time >= conf.CRetDemanCostAnomalyStart) & (time <= conf.CRetDemanCostAnomalyStop):
+            if (time >= conf.CRetDemanCostAnomalyStart) & (time < conf.CRetDemanCostAnomalyStop):  # V8 FIX A3: T1 <= t < T2 (eq. (5)); V7 used t <= T2, 21 cycles
                 anomaly_variation = conf.CRetDemanCostCompAnomalyVar
         amount = retailer_forcast + random_fluctuation + cyclical_variation + anomaly_variation + noise
         if (conf.CEnableRetDemandConst):
@@ -267,7 +268,14 @@ class Retailer:
         return [self.min_orderAmount, self.max_orderAmount, self.min_orderAmount_satisfactionTime, self.max_orderAmount_satisfactionTime, self.min_satisfactionTime, self.max_satisfactionTime]
 
     def LocalDDQ(self, amount, retailer_lead_time):
-        #DDQ = retailer_lead_time+conf.CLTDDQSafteyMargin
+        # V8 FIX A6: the quote is the interpolated fulfilment time plus m, rounded down to an integer cycle, so that with
+        # m = 0.5 it is rounded to the nearest cycle as stated in the paper (V7 kept T + m, an MAE shifted by 0.5).
+        # V8 FIX B1: before the first fulfilled order the quote is the nominal lead time of the retailer (V7 quoted m).
+        if len(self.satisfied_retailer_orders) == 0:
+            return math.floor(retailer_lead_time + conf.CLTDDQSafteyMargin)
+        return math.floor(self._LocalDDQ_raw(amount) + 1e-9)
+
+    def _LocalDDQ_raw(self, amount):
         DDQ = conf.CLTDDQSafteyMargin
         [min_orderAmount, max_orderAmount, min_orderAmount_satisfactionTime, max_orderAmount_satisfactionTime, min_satisfactionTime, max_satisfactionTime] = self._LocalDDQLearn()
         if (min_orderAmount==max_orderAmount):
@@ -305,6 +313,7 @@ class SupplyChain:
         node = SupplyChainNode(node_id, stock, max_production_rate, initial_demand_forecast, lead_time)
         self.graph.add_node(node_id, node=node)
         self.DataSpace.add_node(node_id)
+        self.DataSpace.live_graph = self.graph  # V8 FIX A2: the dataspace shows the current state of every node
 
     def add_edge(self, from_node, to_node, capacity=50):
         self.graph.add_edge(from_node, to_node, capacity=capacity, flow=0)
@@ -626,7 +635,12 @@ class SupplyChain:
         if (not FromNode_is_Retailer) and getattr(conf, 'CDeliverySlipProb', 0) > 0 and not getattr(self, '_is_projection', False):
             if self.rng_slip.random() < conf.CDeliverySlipProb:
                 from_node_variation_request = 0
-        from_node.debt = due_share - from_node_variation_request
+        # V8 FIX B2: a node serving several customers (Supplier in Model B) accumulates its debt over them in the cycle
+        if getattr(from_node, '_debt_time', None) == time:
+            from_node.debt += due_share - from_node_variation_request
+        else:
+            from_node.debt = due_share - from_node_variation_request
+        from_node._debt_time = time
         
         ## Update the stock levels for material transfer
         from_node.stock -= from_node_variation_request 
@@ -643,7 +657,10 @@ class SupplyChain:
                     to_node.stock += from_node_variation_request
         
         ## from_node - order generation
-        from_node_on_order_quantity = from_node.get_qualified_demand()-self.productionreport[from_node.node_id]
+        # V8 FIX A1: oq(i) of eq. (1) = units requested from the suppliers and not yet received. V7 subtracted the
+        # production of the cycle, a V4 leftover (then production added stock without consuming material); since V5
+        # the raw material is already in the stock position, so the subtraction counted production twice.
+        from_node_on_order_quantity = from_node.get_qualified_demand()
         if (from_node_on_order_quantity < 0):
             from_node_on_order_quantity = 0
         if (FromNode_is_Retailer):
@@ -679,6 +696,8 @@ class SupplyChain:
         demand_forecast = to_node_forecast_demand
         if (conf.CEnableDataSpaceForecast):
             demand_forecast = retailer_forecast_demand
+            if multi_supplier:  # V8 FIX A4: share of F(R), as for the qualified demand (the local forecast already sees the share)
+                demand_forecast = alloc['qd_share'](retailer_forecast_demand)[from_node.node_id]
 
         Amplification = conf.CForecastAmplif
         if (from_node.stock>=from_node.stock_limit_order_point):
@@ -702,8 +721,16 @@ class SupplyChain:
             from_node_order_id = from_node.get_new_order_id()
             from_node.AppendOrder(order_downstream, from_node_order_id, time)
             # V5 FIX FC: the order placed by from_node is demand observed by its supplier(s)
-            for supplier_id, _ in self.graph.in_edges(from_node.node_id):
-                self.record_demand(supplier_id, time + getattr(conf, 'CInfoDelay', 0), order_downstream)  # V5 INFO DELAY
+            # V8 FIX A4: with several suppliers each one observes its share of the order (split as the qualified demand,
+            # in proportion to the production rates); V7 recorded the whole order for every supplier, so that in Model B
+            # each manufacturer forecast the whole demand and the bullwhip ratios were computed on duplicated orders.
+            sups = [self.graph.nodes[u]['node'] for u, _ in self.graph.in_edges(from_node.node_id)]
+            tot_rate = sum(s.nominal_production_rate for s in sups)
+            for s in sups:
+                share = (s.nominal_production_rate / tot_rate) if (len(sups) > 1 and tot_rate > 0) else 1.0
+                self.record_demand(s.node_id, time + getattr(conf, 'CInfoDelay', 0), order_downstream * share)  # V5 INFO DELAY
+            ph = self.__dict__.setdefault('placed_hist', {}).setdefault(from_node.node_id, {})
+            ph[time] = ph.get(time, 0) + order_downstream
 
         # Update dataspace history
         self.DataSpace.demand_history_append(from_node.node_id, raw_from_node_order)
